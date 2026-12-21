@@ -128,7 +128,9 @@ Nothing has to be set up in Flow Builder: the plugin installs its flows (see
   currency the method shows "only available in naira".
 - **Customer phone number** in the shipping address: the rider calls the
   customer. Turn on the phone field (Settings > Login & sign-up); without a
-  phone the method asks the customer to complete the address.
+  phone the method asks the customer to complete the address. Nigerian mobile
+  numbers are sent to Chowdeck as 11 digits (`+234 803 123 4567` becomes
+  `08031234567`); other numbers are sent as entered.
 - **Within Chowdeck's service area:** Chowdeck only serves the cities shown in
   your Chowdeck dashboard. Outside them, the method says Chowdeck does not
   deliver to the address.
