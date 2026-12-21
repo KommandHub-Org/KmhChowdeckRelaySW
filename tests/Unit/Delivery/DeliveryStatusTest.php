@@ -53,6 +53,7 @@ class DeliveryStatusTest extends TestCase
         static::assertStringContainsString('"preparing"', DeliveryException::notRequestable('preparing')->getMessage());
         static::assertSame('not_requested', DeliveryException::notRequested()->reason);
         static::assertStringContainsString('"completed"', DeliveryException::notCancellable('completed')->getMessage());
+        static::assertSame('cancel_too_early', DeliveryException::cancelTooEarly()->reason);
         static::assertSame('pickup_contact_missing', DeliveryException::pickupContactMissing()->reason);
         static::assertSame('quote_invalid_address', DeliveryException::quoteFailed(QuoteError::InvalidAddress)->reason);
     }

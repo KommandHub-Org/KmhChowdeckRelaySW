@@ -176,8 +176,9 @@ class DeliveryServiceTest extends TestCase
         $pin = $this->chowdeckBodies[0]['delivery_pin'];
         static::assertGreaterThanOrEqual(1000, $pin);
         static::assertLessThanOrEqual(9999, $pin);
-        static::assertSame($pin, $this->deliveryUpdates[0]['deliveryPin']);
-        static::assertSame('kmh-' . self::DELIVERY_ID, $this->deliveryUpdates[0]['reference']);
+        static::assertSame(['id' => self::DELIVERY_ID, 'deliveryPin' => $pin], $this->deliveryUpdates[0], 'stored before the call');
+        static::assertSame($pin, $this->deliveryUpdates[1]['deliveryPin']);
+        static::assertSame('kmh-' . self::DELIVERY_ID, $this->deliveryUpdates[1]['reference']);
         static::assertSame([], $this->orderDeliveryUpdates);
     }
 
@@ -234,6 +235,90 @@ class DeliveryServiceTest extends TestCase
         static::assertSame(['id' => self::DELIVERY_ID, 'errorCode' => 'insufficient_balance', 'errorMessage' => 'Insufficient wallet balance'], $this->deliveryUpdates[0]);
         static::assertInstanceOf(DeliveryFailedEvent::class, $this->events[0]);
         static::assertSame('Insufficient wallet balance', $this->events[0]->getValues()['errorMessage']);
+    }
+
+    public function testRiderBookedWithoutAnAnswerIsFoundAndAttached(): void
+    {
+        $this->fee(3900.0);
+        $lookup = ClientFactory::ok(array_diff_key(self::CREATED, ['delivery_pin' => true]));
+
+        $result = $this->service($this->delivery(), [new MockResponse('', ['error' => 'timed out']), $lookup], [], array_merge(self::CONFIG, ['useDeliveryPin' => true]))
+            ->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+
+        static::assertTrue($result->requested);
+        static::assertSame('https://console-api.chowdeck.com/relay/delivery/kmh-' . self::DELIVERY_ID, $lookup->getRequestUrl());
+        static::assertSame('preparing', $this->deliveryUpdates[1]['status']);
+        static::assertSame(98765, $this->deliveryUpdates[1]['chowdeckId']);
+        static::assertSame($this->chowdeckBodies[0]['delivery_pin'], $this->deliveryUpdates[1]['deliveryPin']);
+        static::assertSame(['https://track.chowdeck.com/x'], $this->orderDeliveryUpdates[0]['trackingCodes']);
+        static::assertCount(1, $this->events);
+        static::assertInstanceOf(DeliveryRequestedEvent::class, $this->events[0]);
+    }
+
+    public function testRiderBookedByAnEarlierAttemptKeepsItsPin(): void
+    {
+        $this->fee(3900.0);
+        $duplicate = ClientFactory::json(['status' => 'failed', 'message' => 'Possible duplicate order. Please send unique reference'], 409);
+        $lookup = ClientFactory::ok(array_diff_key(self::CREATED, ['delivery_pin' => true]));
+
+        $this->service($this->delivery(['deliveryPin' => 4321]), [$duplicate, $lookup], [], array_merge(self::CONFIG, ['useDeliveryPin' => true]))
+            ->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+
+        static::assertSame(4321, $this->deliveryUpdates[0]['deliveryPin']);
+        static::assertSame('preparing', $this->deliveryUpdates[0]['status']);
+    }
+
+    public function testEarlierAttemptWithoutAStoredPinShowsNoPinRatherThanAWrongOne(): void
+    {
+        $this->fee(3900.0);
+        $duplicate = ClientFactory::json(['status' => 'failed', 'message' => 'Possible duplicate order. Please send unique reference'], 409);
+        $lookup = ClientFactory::ok(array_diff_key(self::CREATED, ['delivery_pin' => true]));
+
+        $this->service($this->delivery(), [$duplicate, $lookup], [], array_merge(self::CONFIG, ['useDeliveryPin' => true]))
+            ->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+
+        static::assertNull($this->deliveryUpdates[2]['deliveryPin']);
+        static::assertSame('preparing', $this->deliveryUpdates[2]['status']);
+    }
+
+    public function testPinThatNeverReachedChowdeckIsForgottenWhenTheLookupFails(): void
+    {
+        $this->fee(3900.0);
+        $duplicate = ClientFactory::json(['status' => 'failed', 'message' => 'Possible duplicate order. Please send unique reference'], 409);
+        $delivery = $this->delivery();
+
+        try {
+            $this->service($delivery, [$duplicate, new MockResponse('', ['error' => 'timed out'])], [], array_merge(self::CONFIG, ['useDeliveryPin' => true]))
+                ->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+            static::fail('Expected exception');
+        } catch (ChowdeckApiException $e) {
+            static::assertSame(409, $e->getHttpStatus());
+        }
+
+        static::assertNull($delivery->getDeliveryPin());
+    }
+
+    public function testUnansweredRequestThatBookedNoRiderStaysAFailure(): void
+    {
+        foreach ([
+            ClientFactory::json(['status' => 'failed', 'message' => 'Order not found'], 400),
+            ClientFactory::ok(array_merge(self::CREATED, ['status' => 'rejected'])),
+        ] as $lookup) {
+            $this->quoteService = $this->createMock(QuoteService::class);
+            $this->fee(3900.0);
+            $this->deliveryUpdates = $this->events = [];
+
+            try {
+                $this->service($this->delivery(), [new MockResponse('', ['error' => 'timed out']), $lookup])->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+                static::fail('Expected exception');
+            } catch (ChowdeckApiException $e) {
+                static::assertSame(ApiErrorReason::Network, $e->getReason());
+            }
+
+            static::assertSame('network', $this->deliveryUpdates[0]['errorCode']);
+            static::assertArrayNotHasKey('status', $this->deliveryUpdates[0]);
+            static::assertInstanceOf(DeliveryFailedEvent::class, $this->events[0]);
+        }
     }
 
     public function testFeeThatCannotBeComputedIsReported(): void
@@ -294,6 +379,7 @@ class DeliveryServiceTest extends TestCase
         $this->service($this->requested(), [$response])->refresh(self::DELIVERY_ID, Context::createDefaultContext());
 
         static::assertSame('https://console-api.chowdeck.com/relay/delivery/kmh-1', $response->getRequestUrl());
+        static::assertSame(15.0, (float)$response->getRequestOptions()['timeout']);
         static::assertSame('picked_up', $this->deliveryUpdates[0]['status']);
         static::assertSame(['name' => 'Tunde', 'phone' => '+2348011111111'], $this->deliveryUpdates[0]['rider']);
         static::assertInstanceOf(DeliveryPickedUpEvent::class, $this->events[0]);
@@ -307,6 +393,15 @@ class DeliveryServiceTest extends TestCase
         $this->service($this->delivery(), [ClientFactory::ok(self::CREATED)], ['https://track.chowdeck.com/x'])->request(self::DELIVERY_ID, false, Context::createDefaultContext());
 
         static::assertSame([], $this->orderDeliveryUpdates);
+    }
+
+    public function testNewTrackingLinkReplacesTheOldOneAndKeepsOtherCodes(): void
+    {
+        $response = ClientFactory::ok(['reference' => 'kmh-1', 'status' => 'preparing', 'tracking_url' => 'https://track.chowdeck.com/y']);
+
+        $this->service($this->requested(), [$response], ['https://track.chowdeck.com/x', 'OWN-CODE'])->refresh(self::DELIVERY_ID, Context::createDefaultContext());
+
+        static::assertSame(['OWN-CODE', 'https://track.chowdeck.com/y'], $this->orderDeliveryUpdates[0]['trackingCodes']);
     }
 
     public function testRefreshOfAMissingDelivery(): void
@@ -392,6 +487,47 @@ class DeliveryServiceTest extends TestCase
         }
 
         static::assertSame('Delivery can no longer be cancelled', $this->deliveryUpdates[0]['errorMessage']);
+        static::assertArrayNotHasKey('status', $this->deliveryUpdates[0]);
+    }
+
+    public function testCancelRightAfterTheRequestAsksToTryAgain(): void
+    {
+        $service = $this->service($this->requested(), [ClientFactory::json(['status' => 'failed', 'message' => 'Vendor is already accepting this order...'], 400)]);
+
+        try {
+            $service->cancel(self::DELIVERY_ID, Context::createDefaultContext());
+            static::fail('Expected exception');
+        } catch (DeliveryException $e) {
+            static::assertSame('cancel_too_early', $e->reason);
+        }
+
+        static::assertSame([], $this->deliveryUpdates);
+    }
+
+    public function testCancelWithoutAnAnswerIsCheckedWithChowdeck(): void
+    {
+        $this->stateUpdater->expects(static::once())->method('apply')->with(DeliveryStatus::Cancelled, self::ORDER_DELIVERY_ID);
+
+        $this->service($this->requested(), [new MockResponse('', ['error' => 'timed out']), ClientFactory::ok(['reference' => 'kmh-1', 'status' => 'rejected'])])
+            ->cancel(self::DELIVERY_ID, Context::createDefaultContext());
+
+        static::assertSame('cancelled', $this->deliveryUpdates[0]['status']);
+        static::assertNull($this->deliveryUpdates[0]['refundAmount']);
+        static::assertInstanceOf(DeliveryCancelledEvent::class, $this->events[0]);
+    }
+
+    public function testCancelThatDidNotHappenStaysAFailure(): void
+    {
+        $service = $this->service($this->requested(), [new MockResponse('', ['error' => 'timed out']), ClientFactory::ok(['reference' => 'kmh-1', 'status' => 'preparing'])]);
+
+        try {
+            $service->cancel(self::DELIVERY_ID, Context::createDefaultContext());
+            static::fail('Expected exception');
+        } catch (ChowdeckApiException $e) {
+            static::assertSame(ApiErrorReason::Network, $e->getReason());
+        }
+
+        static::assertSame('network', $this->deliveryUpdates[0]['errorCode']);
         static::assertArrayNotHasKey('status', $this->deliveryUpdates[0]);
     }
 

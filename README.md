@@ -148,7 +148,13 @@ Nothing has to be set up in Flow Builder: the plugin installs its flows (see
 4. Webhooks update the card: finding a rider, on the way to pickup, on the way
    to the customer (the order delivery becomes **shipped**), delivered.
 5. **Cancel delivery** works until the rider has collected the parcel;
-   Chowdeck refunds the fee to your wallet.
+   Chowdeck refunds the fee to your wallet. For some seconds after a request
+   Chowdeck refuses to cancel; the card asks you to try again shortly.
+
+Chowdeck takes up to about 20 seconds to request or cancel a rider. If its
+answer gets lost, the plugin looks the delivery up and attaches it to the
+order. If that fails too, press **Request rider** again: a rider already
+booked is attached, never booked twice.
 
 If the request fails (for example an empty wallet), the card shows
 Chowdeck's reason and you get the "rider request failed" email. The Flow

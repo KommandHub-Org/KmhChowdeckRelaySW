@@ -67,6 +67,20 @@ class ChowdeckApiException extends ChowdeckException
     }
 
     /**
+     * True when Chowdeck may have carried out the call although it failed here:
+     * no readable answer, or 409, which means the reference already exists.
+     */
+    public function mayHaveSucceeded(): bool
+    {
+        return $this->httpStatus === 409 || \in_array($this->reason, [
+            ApiErrorReason::Timeout,
+            ApiErrorReason::Network,
+            ApiErrorReason::ServerError,
+            ApiErrorReason::InvalidResponse,
+        ], true);
+    }
+
+    /**
      * @return list<string>
      */
     public function getErrors(): array
