@@ -58,10 +58,10 @@ class DeliveryService
     private const ALLOWED_CHANNELS = ['sms', 'email', 'whatsapp'];
 
     /**
-     * Flow event fired when a delivery reaches a status (spec §13.7).
+     * Flow event fired when a delivery reaches a status (spec §13.7). "Rider
+     * assigned" is not a status of its own, see isRiderAssigned().
      */
     private const STATUS_EVENTS = [
-        'awaiting_pickup' => DeliveryRiderAssignedEvent::class,
         'picked_up' => DeliveryPickedUpEvent::class,
         'completed' => DeliveryDeliveredEvent::class,
         'cancelled' => DeliveryCancelledEvent::class,
@@ -130,6 +130,11 @@ class DeliveryService
 
         if ($result->requested) {
             $this->dispatch($deliveryId, DeliveryRequestedEvent::class, $context);
+            $requested = $this->load($deliveryId, $context);
+
+            if (self::isRiderAssigned($requested->getStatus(), $requested->getRider())) {
+                $this->dispatch($deliveryId, DeliveryRiderAssignedEvent::class, $context);
+            }
         }
 
         return $result;
@@ -361,6 +366,7 @@ class DeliveryService
         $status = DeliveryStatus::fromChowdeck($update->status);
         $previousStatus = $delivery->getStatus();
         $previousTrackingUrl = $delivery->getTrackingUrl();
+        $hadRider = ($delivery->getRider() ?? []) !== [] || self::isRiderAssigned($previousStatus, null);
         $data = [
             'trackingUrl' => $update->trackingUrl ?? $delivery->getTrackingUrl(),
             'rider' => $update->rider !== [] ? $update->rider : $delivery->getRider(),
@@ -388,15 +394,32 @@ class DeliveryService
             $this->setTrackingCode($delivery->getOrderDeliveryId(), $previousTrackingUrl, $update->trackingUrl, $context);
         }
 
-        if ($status === null || $status->value === $previousStatus) {
-            return;
+        $statusChanged = $status !== null && $status->value !== $previousStatus;
+
+        if ($statusChanged) {
+            $this->deliveryStateUpdater->apply($status, $delivery->getOrderDeliveryId(), $context);
         }
 
-        $this->deliveryStateUpdater->apply($status, $delivery->getOrderDeliveryId(), $context);
+        if (!$hadRider && self::isRiderAssigned($status->value ?? $previousStatus, $data['rider'])) {
+            $this->dispatch($delivery->getId(), DeliveryRiderAssignedEvent::class, $context);
+        }
 
-        if (isset(self::STATUS_EVENTS[$status->value])) {
+        if ($statusChanged && isset(self::STATUS_EVENTS[$status->value])) {
             $this->dispatch($delivery->getId(), self::STATUS_EVENTS[$status->value], $context);
         }
+    }
+
+    /**
+     * Chowdeck names the rider while the delivery is still `preparing`;
+     * `awaiting_pickup` means a rider is there even if no name was sent. After
+     * pickup the news is stale.
+     *
+     * @param array<mixed>|null $rider
+     */
+    private static function isRiderAssigned(string $status, ?array $rider): bool
+    {
+        return $status === DeliveryStatus::AwaitingPickup->value
+            || ($status === DeliveryStatus::Preparing->value && ($rider ?? []) !== []);
     }
 
     /**
