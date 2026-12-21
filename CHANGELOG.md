@@ -10,6 +10,7 @@ Foundation release, not for live shops yet.
 - If Chowdeck cannot be reached, checkout stops asking it for a minute, so customers wait for one timeout per minute instead of one on every page.
 - Chowdeck card on the order: price charged and current Chowdeck price, status, rider, delivery PIN and tracking link, with Request rider, Refresh status and Cancel delivery. If the price changed since checkout, you confirm the new price first; the customer's shipping price never changes.
 - Requesting or cancelling a rider waits up to 30 seconds for Chowdeck. If the answer gets lost, the delivery is looked up and attached to the order, so a booked rider is never shown as failed or booked twice.
+- Nigerian mobile numbers are sent to Chowdeck as 11 digits, however the customer typed them; other numbers are sent as entered.
 - Tracking: the Chowdeck tracking link is stored as the order's tracking code and shown in the customer account and mails.
 - Chowdeck webhooks keep the delivery and the order's delivery status up to date (rider assigned, picked up, delivered, cancelled). Webhooks are signed with your webhook secret; the settings page shows the URL to paste into Chowdeck and when the last webhook arrived.
 - Ready-made, active flows: rider-on-the-way email to the customer, delivered email, rider-request-failed alert to you. Flow Builder action "Request Chowdeck rider" and triggers for every delivery status.

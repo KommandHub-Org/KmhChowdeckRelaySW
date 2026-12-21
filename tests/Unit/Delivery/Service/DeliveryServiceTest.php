@@ -149,8 +149,8 @@ class DeliveryServiceTest extends TestCase
         static::assertSame(39710, $body['fee_id']);
         static::assertSame('kmh-' . self::DELIVERY_ID, $body['reference']);
         static::assertSame('others', $body['item_type']);
-        static::assertSame(['name' => 'Kommandhub Store', 'phone' => '+2348000000001', 'country_code' => 'NG'], $body['source_contact']);
-        static::assertSame(['name' => 'Ada Test', 'phone' => '+2348031234567', 'email' => 'ada@example.com', 'country_code' => 'NG'], $body['destination_contact']);
+        static::assertSame(['name' => 'Kommandhub Store', 'phone' => '08000000001', 'country_code' => 'NG'], $body['source_contact']);
+        static::assertSame(['name' => 'Ada Test', 'phone' => '08031234567', 'email' => 'ada@example.com', 'country_code' => 'NG'], $body['destination_contact']);
         static::assertSame("Order 10036\nRing twice", $body['customer_delivery_note']);
         static::assertSame(['sms', 'whatsapp'], $body['notification_channels']);
         static::assertArrayNotHasKey('delivery_pin', $body);

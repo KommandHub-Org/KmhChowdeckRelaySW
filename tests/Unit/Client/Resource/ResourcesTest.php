@@ -122,8 +122,8 @@ class ResourcesTest extends TestCase
             'reference' => 'kmh-abc',
             'item_type' => 'others',
             'user_action' => 'sending',
-            'source_contact' => ['name' => 'Shop', 'phone' => '+2348000000001', 'email' => 'shop@example.com', 'country_code' => 'NG'],
-            'destination_contact' => ['name' => 'Ada', 'phone' => '+2348000000002', 'country_code' => 'NG'],
+            'source_contact' => ['name' => 'Shop', 'phone' => '08000000001', 'email' => 'shop@example.com', 'country_code' => 'NG'],
+            'destination_contact' => ['name' => 'Ada', 'phone' => '08000000002', 'country_code' => 'NG'],
             'customer_delivery_note' => 'Order 10001',
             'delivery_pin' => 4821,
             'notification_channels' => ['sms', 'whatsapp'],
@@ -137,6 +137,17 @@ class ResourcesTest extends TestCase
         static::assertSame('https://track.chowdeck.com/x', $delivery->trackingUrl);
         static::assertSame(4821, $delivery->deliveryPin);
         static::assertSame([], $delivery->rider);
+    }
+
+    public function testNigerianMobileNumbersAreSentAsElevenDigits(): void
+    {
+        foreach (['08031234567', '+2348031234567', '2348031234567', '002348031234567', '+234 (0) 803 123 4567', '0803-123-4567', ' 0803 123 4567 '] as $phone) {
+            static::assertSame('08031234567', (new Contact('Ada', $phone))->toArray()['phone'], $phone);
+        }
+
+        foreach (['+49 176 12345678', '+447911123456', '12345', '+234 803 123 456', '01 234 5678', '8031234567', '+2348031234567 ext 5'] as $phone) {
+            static::assertSame($phone, (new Contact('Ada', $phone))->toArray()['phone']);
+        }
     }
 
     public function testCreateLeavesOutOptionalFields(): void
