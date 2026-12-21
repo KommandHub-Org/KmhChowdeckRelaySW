@@ -457,6 +457,44 @@ class DeliveryServiceTest extends TestCase
         static::assertArrayHasKey('cancelledAt', $this->deliveryUpdates[1]);
     }
 
+    public function testRiderAssignedFiresOnceWhenTheRiderIsNamedWhilePreparing(): void
+    {
+        $service = $this->service($this->requested(['status' => 'preparing']), []);
+        $driver = ['first_name' => 'Test', 'last_name' => 'Rider', 'phone' => '+2348000000001'];
+
+        $service->applyWebhook(Delivery::fromArray(['reference' => 'kmh-1', 'status' => 'preparing']), Context::createDefaultContext());
+        static::assertSame([], $this->events);
+
+        $service->applyWebhook(Delivery::fromArray(['reference' => 'kmh-1', 'status' => 'preparing', 'driver' => $driver]), Context::createDefaultContext());
+        $service->applyWebhook(Delivery::fromArray(['reference' => 'kmh-1', 'status' => 'preparing', 'driver' => $driver]), Context::createDefaultContext());
+        $service->applyWebhook(Delivery::fromArray(['reference' => 'kmh-1', 'status' => 'awaiting_pickup']), Context::createDefaultContext());
+
+        static::assertCount(1, $this->events);
+        static::assertInstanceOf(DeliveryRiderAssignedEvent::class, $this->events[0]);
+    }
+
+    public function testRiderAssignedDoesNotFireAfterPickup(): void
+    {
+        $service = $this->service($this->requested(['status' => 'preparing']), []);
+
+        $service->applyWebhook(Delivery::fromArray(['reference' => 'kmh-1', 'status' => 'in_transit', 'driver' => ['first_name' => 'Test']]), Context::createDefaultContext());
+
+        static::assertCount(1, $this->events);
+        static::assertInstanceOf(DeliveryPickedUpEvent::class, $this->events[0]);
+    }
+
+    public function testRiderAlreadyNamedInTheRequestAnswerFiresRiderAssigned(): void
+    {
+        $this->fee(3900.0);
+        $service = $this->service($this->delivery(), [ClientFactory::ok(['id' => 1, 'reference' => 'kmh-1', 'status' => 'preparing', 'driver' => ['first_name' => 'Test']])]);
+
+        $service->request(self::DELIVERY_ID, false, Context::createDefaultContext());
+
+        static::assertCount(2, $this->events);
+        static::assertInstanceOf(DeliveryRequestedEvent::class, $this->events[0]);
+        static::assertInstanceOf(DeliveryRiderAssignedEvent::class, $this->events[1]);
+    }
+
     public function testWebhookForAnUnknownReference(): void
     {
         static::assertFalse($this->service(null, [])->applyWebhook(Delivery::fromArray(['reference' => 'x', 'status' => 'success']), Context::createDefaultContext()));
