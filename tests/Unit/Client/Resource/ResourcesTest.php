@@ -191,6 +191,7 @@ class ResourcesTest extends TestCase
         static::assertSame('kmh-abc', $result->reference);
         static::assertSame('cancelled', $result->status);
         static::assertSame(800.0, $result->refundAmount);
+        static::assertSame(30.0, (float)$response->getRequestOptions()['timeout']);
         static::assertSame('NGN', $result->currency);
     }
 
@@ -212,7 +213,7 @@ class ResourcesTest extends TestCase
         $result = ClientFactory::client(ClientFactory::ok(['refund_amount' => 'x']))->deliveries()->cancel('r', 'x');
 
         static::assertSame('NGN', $result->currency);
-        static::assertSame(0.0, $result->refundAmount);
+        static::assertNull($result->refundAmount);
     }
 
     /**

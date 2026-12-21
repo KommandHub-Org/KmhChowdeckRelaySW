@@ -38,6 +38,11 @@ class DeliveryException extends ChowdeckException
         return new self('not_cancellable', sprintf('A delivery with status "%s" cannot be cancelled.', $status));
     }
 
+    public static function cancelTooEarly(): self
+    {
+        return new self('cancel_too_early', 'Chowdeck is still confirming this delivery. Try to cancel again in about 15 seconds.');
+    }
+
     public static function pickupContactMissing(): self
     {
         return new self('pickup_contact_missing', 'Enter the pickup contact name and phone in the Chowdeck settings first.');

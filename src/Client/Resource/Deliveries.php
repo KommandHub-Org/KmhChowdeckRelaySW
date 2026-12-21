@@ -9,6 +9,7 @@ use Kommandhub\ChowdeckRelaySW\Client\Dto\CreateDeliveryRequest;
 use Kommandhub\ChowdeckRelaySW\Client\Dto\Delivery;
 use Kommandhub\ChowdeckRelaySW\Client\Dto\DeliveryFee;
 use Kommandhub\ChowdeckRelaySW\Client\Dto\FeeRequest;
+use Kommandhub\ChowdeckRelaySW\Client\Http\HttpClientInterface;
 use Kommandhub\ChowdeckRelaySW\Exception\ChowdeckApiException;
 
 /**
@@ -30,7 +31,7 @@ class Deliveries extends ApiResource
      */
     public function create(CreateDeliveryRequest $request, ?string $salesChannelId = null): Delivery
     {
-        return Delivery::fromArray($this->data($this->httpClient->post('/relay/delivery', $request->toArray(), $salesChannelId)));
+        return Delivery::fromArray($this->data($this->httpClient->post('/relay/delivery', $request->toArray(), $salesChannelId, HttpClientInterface::TIMEOUT_RIDER)));
     }
 
     /**
@@ -38,7 +39,7 @@ class Deliveries extends ApiResource
      */
     public function get(string $reference, ?string $salesChannelId = null): Delivery
     {
-        return Delivery::fromArray($this->data($this->httpClient->get('/relay/delivery/' . rawurlencode($reference), [], $salesChannelId)));
+        return Delivery::fromArray($this->data($this->httpClient->get('/relay/delivery/' . rawurlencode($reference), [], $salesChannelId, HttpClientInterface::TIMEOUT_LOOKUP)));
     }
 
     /**
@@ -46,7 +47,7 @@ class Deliveries extends ApiResource
      */
     public function cancel(string $reference, string $reason, ?string $salesChannelId = null): CancelledDelivery
     {
-        $data = $this->data($this->httpClient->post('/relay/delivery/' . rawurlencode($reference) . '/cancel', ['reason' => $reason], $salesChannelId));
+        $data = $this->data($this->httpClient->post('/relay/delivery/' . rawurlencode($reference) . '/cancel', ['reason' => $reason], $salesChannelId, HttpClientInterface::TIMEOUT_RIDER));
 
         return CancelledDelivery::fromArray($data);
     }

@@ -41,11 +41,9 @@ class ChowdeckHttpClient implements HttpClientInterface
     private const TEST_KEY_PREFIX = 'sk_test_';
 
     /**
-     * Checkout waits on these calls, so they must give up quickly (spec §13.2).
+     * Seconds a call may run on once Chowdeck has started to answer.
      */
-    private const TIMEOUT = 3;
-
-    private const MAX_DURATION = 5;
+    private const TRANSFER_MARGIN = 2;
 
     public function __construct(
         private readonly Config $config,
@@ -53,14 +51,14 @@ class ChowdeckHttpClient implements HttpClientInterface
     ) {
     }
 
-    public function get(string $endpoint, array $queryParams = [], ?string $salesChannelId = null): ResponseInterface
+    public function get(string $endpoint, array $queryParams = [], ?string $salesChannelId = null, int $timeout = self::TIMEOUT): ResponseInterface
     {
-        return $this->request('GET', $endpoint, ['query' => $queryParams], $salesChannelId);
+        return $this->request('GET', $endpoint, ['query' => $queryParams], $salesChannelId, $timeout);
     }
 
-    public function post(string $endpoint, array $payload = [], ?string $salesChannelId = null): ResponseInterface
+    public function post(string $endpoint, array $payload = [], ?string $salesChannelId = null, int $timeout = self::TIMEOUT): ResponseInterface
     {
-        return $this->request('POST', $endpoint, ['json' => $payload], $salesChannelId);
+        return $this->request('POST', $endpoint, ['json' => $payload], $salesChannelId, $timeout);
     }
 
     /**
@@ -68,7 +66,7 @@ class ChowdeckHttpClient implements HttpClientInterface
      *
      * @throws ChowdeckApiException
      */
-    private function request(string $method, string $endpoint, array $options, ?string $salesChannelId): ResponseInterface
+    private function request(string $method, string $endpoint, array $options, ?string $salesChannelId, int $timeout): ResponseInterface
     {
         $apiKey = $this->config->getApiKey($salesChannelId);
 
@@ -80,8 +78,8 @@ class ChowdeckHttpClient implements HttpClientInterface
             'Authorization' => 'Bearer ' . $apiKey,
             'Accept' => 'application/json',
         ];
-        $options['timeout'] = self::TIMEOUT;
-        $options['max_duration'] = self::MAX_DURATION;
+        $options['timeout'] = $timeout;
+        $options['max_duration'] = $timeout + self::TRANSFER_MARGIN;
 
         $baseUrl = str_starts_with($apiKey, self::TEST_KEY_PREFIX) ? self::BASE_URL_SANDBOX : self::BASE_URL_LIVE;
 

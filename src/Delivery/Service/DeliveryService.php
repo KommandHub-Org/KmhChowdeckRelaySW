@@ -188,15 +188,26 @@ class DeliveryService
         try {
             $result = $this->client->deliveries()->cancel($reference, self::CANCEL_REASON, $delivery->getSalesChannelId());
         } catch (ChowdeckApiException $e) {
-            $this->recordError($delivery, $e, $context);
+            // Chowdeck refuses with this text for some seconds after a create.
+            if (stripos($e->getMessage(), 'already accepting') !== false) {
+                throw DeliveryException::cancelTooEarly();
+            }
 
-            throw $e;
+            $found = $this->findAfterFailure($e, $reference, $delivery->getSalesChannelId());
+
+            if ($found === null || DeliveryStatus::fromChowdeck($found->status) !== DeliveryStatus::Cancelled) {
+                $this->recordError($delivery, $e, $context);
+
+                throw $e;
+            }
+
+            $result = null;
         }
 
         $this->update($delivery, [
             'status' => DeliveryStatus::Cancelled->value,
             'cancelledAt' => self::now(),
-            'refundAmount' => $result->refundAmount,
+            'refundAmount' => $result?->refundAmount,
             'errorCode' => null,
             'errorMessage' => null,
         ], $context);
@@ -287,12 +298,21 @@ class DeliveryService
             $order->getOrderCustomer()?->getEmail(),
         );
 
-        $pin = $this->config->getBool('useDeliveryPin', $salesChannelId) ? random_int(1000, 9999) : null;
+        $reference = 'kmh-' . $delivery->getId();
+        $storedPin = $delivery->getDeliveryPin();
+        $pin = $this->config->getBool('useDeliveryPin', $salesChannelId) ? $storedPin ?? random_int(1000, 9999) : null;
+
+        if ($pin !== $storedPin) {
+            // Stored before the call: Chowdeck does not return the PIN when a
+            // delivery is looked up later, and the customer needs the right one.
+            $this->update($delivery, ['deliveryPin' => $pin], $context);
+        }
+
         $note = trim('Order ' . $order->getOrderNumber() . "\n" . (string)$order->getCustomerComment());
 
-        $created = $this->client->deliveries()->create(new CreateDeliveryRequest(
+        $request = new CreateDeliveryRequest(
             $feeId,
-            'kmh-' . $delivery->getId(),
+            $reference,
             $this->config->getString('itemType', $salesChannelId) ?: 'others',
             $source,
             $destination,
@@ -300,12 +320,28 @@ class DeliveryService
             $pin,
             $this->notificationChannels($salesChannelId),
             $this->quoteService->declaredValue($order),
-        ), $salesChannelId);
+        );
+
+        try {
+            $created = $this->client->deliveries()->create($request, $salesChannelId);
+        } catch (ChowdeckApiException $e) {
+            if ($e->getHttpStatus() === 409 && $pin !== $storedPin) {
+                // Created by an earlier attempt, which this new PIN never reached.
+                $pin = $storedPin;
+                $this->update($delivery, ['deliveryPin' => $pin], $context);
+            }
+
+            $created = $this->findAfterFailure($e, $reference, $salesChannelId);
+
+            if ($created === null || DeliveryStatus::fromChowdeck($created->status) === DeliveryStatus::Cancelled) {
+                throw $e;
+            }
+        }
 
         $this->update($delivery, [
             'status' => (DeliveryStatus::fromChowdeck($created->status) ?? DeliveryStatus::Preparing)->value,
             'feeId' => $feeId,
-            'reference' => $created->reference !== '' ? $created->reference : 'kmh-' . $delivery->getId(),
+            'reference' => $created->reference !== '' ? $created->reference : $reference,
             'chowdeckId' => $created->id,
             'trackingUrl' => $created->trackingUrl,
             'deliveryPin' => $created->deliveryPin ?? $pin,
@@ -316,7 +352,7 @@ class DeliveryService
         ], $context);
 
         if ($created->trackingUrl !== null) {
-            $this->addTrackingCode($delivery->getOrderDeliveryId(), $created->trackingUrl, $context);
+            $this->setTrackingCode($delivery->getOrderDeliveryId(), $delivery->getTrackingUrl(), $created->trackingUrl, $context);
         }
     }
 
@@ -349,7 +385,7 @@ class DeliveryService
         $this->update($delivery, $data, $context);
 
         if ($update->trackingUrl !== null && $update->trackingUrl !== $previousTrackingUrl) {
-            $this->addTrackingCode($delivery->getOrderDeliveryId(), $update->trackingUrl, $context);
+            $this->setTrackingCode($delivery->getOrderDeliveryId(), $previousTrackingUrl, $update->trackingUrl, $context);
         }
 
         if ($status === null || $status->value === $previousStatus) {
@@ -395,7 +431,7 @@ class DeliveryService
      * shipping method's tracking URL is `%s`, so Shopware's account page and
      * mails link straight to Chowdeck (whose URL pattern is undocumented).
      */
-    private function addTrackingCode(string $orderDeliveryId, string $trackingUrl, Context $context): void
+    private function setTrackingCode(string $orderDeliveryId, ?string $previousUrl, string $trackingUrl, Context $context): void
     {
         $orderDelivery = $this->orderDeliveryRepository->search(new Criteria([$orderDeliveryId]), $context)->getEntities()->first();
 
@@ -403,7 +439,10 @@ class DeliveryService
             return;
         }
 
-        $this->orderDeliveryRepository->update([['id' => $orderDeliveryId, 'trackingCodes' => [...$orderDelivery->getTrackingCodes(), $trackingUrl]]], $context);
+        // Chowdeck returns a different link for the same delivery on every call,
+        // so the new one takes the old one's place. Other codes are kept.
+        $others = array_values(array_filter($orderDelivery->getTrackingCodes(), static fn (string $code): bool => $code !== $previousUrl));
+        $this->orderDeliveryRepository->update([['id' => $orderDeliveryId, 'trackingCodes' => [...$others, $trackingUrl]]], $context);
     }
 
     /**
@@ -412,6 +451,25 @@ class DeliveryService
     private function notificationChannels(string $salesChannelId): array
     {
         return array_values(array_intersect(self::ALLOWED_CHANNELS, array_filter($this->config->getArray('notificationChannels', $salesChannelId), is_string(...))));
+    }
+
+    /**
+     * Looks up what became of a call Chowdeck may have carried out although it
+     * failed here. Null when it was refused, or when the lookup fails too.
+     */
+    private function findAfterFailure(ChowdeckApiException $failure, string $reference, string $salesChannelId): ?Delivery
+    {
+        if (!$failure->mayHaveSucceeded()) {
+            return null;
+        }
+
+        try {
+            return $this->client->deliveries()->get($reference, $salesChannelId);
+        } catch (ChowdeckApiException $e) {
+            $this->logger->warning('Chowdeck delivery could not be looked up after a failed call.', ['reference' => $reference, 'reason' => $e->getReason()->value]);
+
+            return null;
+        }
     }
 
     private function recordError(DeliveryEntity $delivery, ChowdeckApiException $e, Context $context): void

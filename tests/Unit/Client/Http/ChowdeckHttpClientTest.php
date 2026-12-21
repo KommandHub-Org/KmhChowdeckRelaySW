@@ -46,6 +46,20 @@ class ChowdeckHttpClientTest extends TestCase
         static::assertSame('{"fee_id":1}', $response->getRequestOptions()['body']);
     }
 
+    public function testPostGivesUpQuicklyUnlessToldToWait(): void
+    {
+        $quick = new MockResponse('{}');
+        $slow = new MockResponse('{}');
+
+        ClientFactory::http($quick)->post('/relay/delivery/fee');
+        ClientFactory::http($slow)->post('/relay/delivery', [], null, 30);
+
+        static::assertSame(3.0, (float)$quick->getRequestOptions()['timeout']);
+        static::assertSame(5.0, (float)$quick->getRequestOptions()['max_duration']);
+        static::assertSame(30.0, (float)$slow->getRequestOptions()['timeout']);
+        static::assertSame(32.0, (float)$slow->getRequestOptions()['max_duration']);
+    }
+
     public function testTestKeyGoesToTheSandboxHost(): void
     {
         $response = new MockResponse('{}');
@@ -53,6 +67,16 @@ class ChowdeckHttpClientTest extends TestCase
         ClientFactory::http($response, 'sk_test_abc')->get('/relay/wallet/balance');
 
         static::assertSame('https://console-api.chowdeck.com/relay/wallet/balance', $response->getRequestUrl());
+    }
+
+    public function testOnlyUnansweredAndDuplicateCallsMayHaveSucceeded(): void
+    {
+        static::assertTrue((new ChowdeckApiException(ApiErrorReason::Timeout, 'x'))->mayHaveSucceeded());
+        static::assertTrue((new ChowdeckApiException(ApiErrorReason::Network, 'x'))->mayHaveSucceeded());
+        static::assertTrue(ChowdeckApiException::fromResponse(500, [])->mayHaveSucceeded());
+        static::assertTrue(ChowdeckApiException::fromResponse(409, [])->mayHaveSucceeded());
+        static::assertFalse(ChowdeckApiException::fromResponse(400, [])->mayHaveSucceeded());
+        static::assertFalse(ChowdeckApiException::notConfigured()->mayHaveSucceeded());
     }
 
     public function testMissingKeyFailsBeforeAnyRequest(): void

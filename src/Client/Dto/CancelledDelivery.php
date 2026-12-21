@@ -13,7 +13,7 @@ final class CancelledDelivery
     public function __construct(
         public readonly string $reference,
         public readonly string $status,
-        public readonly float $refundAmount,
+        public readonly ?float $refundAmount,
         public readonly string $currency,
     ) {
     }
@@ -26,7 +26,7 @@ final class CancelledDelivery
         return new self(
             ArrayReader::string($data, 'reference'),
             ArrayReader::string($data, 'status'),
-            ArrayReader::naira($data, 'refund_amount'),
+            ArrayReader::nullableInt($data, 'refund_amount') !== null ? ArrayReader::naira($data, 'refund_amount') : null,
             ArrayReader::nullableString($data, 'currency') ?? WalletBalance::CURRENCY,
         );
     }
